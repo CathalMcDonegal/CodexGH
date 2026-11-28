@@ -240,12 +240,12 @@ window.addEventListener("visibilitychange",()=>{if(document.visibilityState==="h
 window.addEventListener("pagehide",saveOnHide);
 function setActiveYear(y,keepView){
   y=Number(y);if(!y||y===state.anyInici)return;
-  ensureHistory();normalizePeriods();migrateTrials();state.historic[String(state.anyInici)]=snapshot();const d=state.historic[String(y)];
+  ensureHistory();normalizePeriods();migrateTrials();const oldP=state.anyInici;let oldClosing=null;try{oldClosing=Number(window.calc().accum)}catch(e){}state.historic[String(state.anyInici)]=snapshot();state.historic[String(oldP)].acumCierre=oldClosing;const d=state.historic[String(y)];
   const configuredGuardTarget=Number.isFinite(Number(state.gnitTotals))?Number(state.gnitTotals):175.5;
   state.anyInici=y;
   if(d){state.horesAnuals=d.horesAnuals??1580;state.vacancesTotals=d.vacancesTotals??200;state.assumptesTotals=d.assumptesTotals??68;state.blausTotals=d.blausTotals??0;state.gnpTotals=d.gnpTotals??0;state.gnitTotals=d.gnitTotals==null?configuredGuardTarget:(Number.isFinite(Number(d.gnitTotals))?Number(d.gnitTotals):configuredGuardTarget);state.acumTotals=d.acumTotals??0;state.festius=d.festius||clone(DEFAULT_HOLIDAYS);state.registres=d.registres||{}}
   else {state.horesAnuals=1580;state.vacancesTotals=200;state.assumptesTotals=68;state.blausTotals=0;state.gnpTotals=0;state.gnitTotals=configuredGuardTarget;state.acumTotals=0;state.festius=clone(DEFAULT_HOLIDAYS);state.registres={}}
-  refreshCarry();
+  refreshCarry(oldP,oldClosing);
   if(!keepView){currentMonth=new Date(y,1,1);weekAnchor=startOfWeek(new Date(y,1,1))}selected.clear();save();renderAll();if(!keepView)toast(`Any ${y} actiu`)
 }
 function years(){return [...new Set([...Object.keys(state.historic).map(Number),state.anyInici,state.anyInici+1])].sort((a,b)=>a-b)}
@@ -295,20 +295,32 @@ function getRec(k){const r=state.registres[k];if(r)return r;const p=periodOfKey(
 function registresWithNext(){const h=state.historic&&state.historic[String(state.anyInici+1)];return Object.assign({},(h&&h.registres)||{},state.registres)}
 function syncPeriodTo(date){const p=periodOfDate(date);if(p&&p!==state.anyInici)setActiveYear(p,true)}
 
-/* Hores acumulades: s'arrosseguen durant tota la carrera. L'inicial d'un període és el saldo final de l'anterior;
-   la resta de marcadors (vacances, assumptes, blaus, GNP, guàrdies, hores) comencen de zero cada 1 de febrer. */
+/* Hores acumulades: s'arrosseguen durant tota la carrera. L'inicial d'un període és el saldo final (el que surt a Resum)
+   de l'anterior; la resta de marcadors (vacances, assumptes, blaus, GNP, guàrdies, hores) comencen de zero cada 1 de febrer. */
 function closingAccumOf(p,initial){
  const h=state.historic&&state.historic[String(p)];if(!h)return initial;
  const sv={r:state.registres,a:state.acumTotals,f:state.festius,y:state.anyInici};
- try{state.registres=h.registres||{};state.festius=h.festius||sv.f;state.acumTotals=initial;state.anyInici=p;return Number(window.calc().accum)||0}
- catch(e){return initial}
+ try{state.registres=h.registres||{};state.festius=h.festius||sv.f;state.acumTotals=initial;state.anyInici=p;const v=Number(window.calc().accum);return Number.isFinite(v)?v:null}
+ catch(e){console.warn("closingAccumOf",p,e);return null}
  finally{state.registres=sv.r;state.acumTotals=sv.a;state.festius=sv.f;state.anyInici=sv.y}
 }
-function refreshCarry(){
+function hasPeriodData(p){
+ if(p===state.anyInici)return Object.keys(state.registres||{}).length>0||Number(state.acumTotals)!==0&&Number.isFinite(Number(state.acumTotals));
+ const h=state.historic&&state.historic[String(p)];if(!h)return false;
+ return Object.keys(h.registres||{}).length>0||(Number(h.acumTotals)||0)!==0;
+}
+/* oldP/oldClosing: període que s'acaba de deixar i el seu saldo final exacte (calculat abans de canviar). */
+function refreshCarry(oldP,oldClosing){
  try{
-  const f=firstPeriod(),y=state.anyInici;if(y<=f)return;
-  let acc=Number(state.historic[String(f)]&&state.historic[String(f)].acumTotals)||0;
-  for(let p=f;p<y;p++)acc=closingAccumOf(p,acc);
+  const y=state.anyInici,ps=[...new Set([...Object.keys(state.historic||{}).map(Number),y])].filter(Number.isFinite).sort((a,b)=>a-b);
+  const start=ps.find(hasPeriodData);if(start==null||y<=start)return;
+  const h0=state.historic[String(start)];
+  let acc=Number(h0&&h0.acumTotals)||0;
+  for(let p=start;p<y;p++){
+   if(p===oldP&&Number.isFinite(oldClosing)){acc=oldClosing;continue}
+   const v=closingAccumOf(p,acc);
+   if(v==null){const hp=state.historic[String(p)];if(hp&&Number.isFinite(hp.acumCierre))acc=hp.acumCierre;else break}else acc=v;
+  }
   state.acumTotals=Number(acc.toFixed(4));
  }catch(e){console.warn("refreshCarry",e)}
 }
