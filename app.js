@@ -23,7 +23,19 @@ const FIXED_SHIFTS={
  cs_dia:{nom:"Cap de setmana Dia",abbr:"Dia 12h",hores:12,inici:"07:00",fi:"19:00"},
  cs_nit:{nom:"Cap de setmana Nit",abbr:"Nit 12h",hores:12,inici:"19:00",fi:"07:00"}
 };
-const DEFAULT_HOLIDAYS={"2026-01-01":"Cap d'Any","2026-01-06":"Reis","2026-04-03":"Divendres Sant","2026-04-06":"Dilluns de Pasqua","2026-05-01":"Festa del Treball","2026-06-24":"Sant Joan","2026-08-15":"Assumpció","2026-09-11":"Diada Nacional CAT","2026-09-24":"La Mercè","2026-10-12":"Dia Nacional Espanya","2026-12-08":"Immaculada","2026-12-25":"Nadal","2026-12-26":"Sant Esteve","2027-01-01":"Cap d'Any","2027-01-06":"Reis"};
+/* Festius estatals + Catalunya + Barcelona (ciutat), generats per a cada any (Pasqua calculada). */
+function buildHolidays(y0,y1){
+ const out={},p2=n=>String(n).padStart(2,"0"),fmt=d=>`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`;
+ const easter=y=>{const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1;return new Date(y,mo-1,da)};
+ for(let y=y0;y<=y1;y++){
+  const E=easter(y),pl=n=>{const d=new Date(E);d.setDate(d.getDate()+n);return fmt(d)};
+  const fixed={"01-01":"Cap d'Any","01-06":"Reis","05-01":"Festa del Treball","06-24":"Sant Joan","08-15":"Assumpció","09-11":"Diada Nacional CAT","09-24":"La Mercè","10-12":"Dia Nacional Espanya","11-01":"Tots Sants","12-06":"Constitució","12-08":"Immaculada","12-25":"Nadal","12-26":"Sant Esteve"};
+  Object.keys(fixed).forEach(md=>{out[`${y}-${md}`]=fixed[md]});
+  out[pl(-2)]="Divendres Sant";out[pl(1)]="Dilluns de Pasqua";out[pl(50)]="Dilluns de Pasqua Granada";
+ }
+ return Object.fromEntries(Object.entries(out).sort((a,b)=>a[0].localeCompare(b[0])));
+}
+const DEFAULT_HOLIDAYS=buildHolidays(2026,2041);
 
 let state=defaultState(), currentMonth=new Date(), weekAnchor=startOfWeek(new Date()), selected=new Set(), multi=false, editingDay=null, editingTrial=null, trialDateFilter="", deferredPrompt=null;
 let shiftSimulations=[]; // Memòria temporal: mai no es desa ni entra al còmput real.
@@ -116,7 +128,7 @@ function migrate(raw){
   const out={...base,...raw};
   out.torns=Array.isArray(raw.torns)&&raw.torns.length?raw.torns:clone(DEFAULT_SHIFTS);
   out.registres=raw.registres||{};out.judicis=raw.judicis||[];out.historic=raw.historic||{};out.shiftProfiles=Array.isArray(raw.shiftProfiles)?raw.shiftProfiles:[];out.activeShiftProfileId=typeof raw.activeShiftProfileId==="string"?raw.activeShiftProfileId:"";out.planOverrides=raw.planOverrides&&typeof raw.planOverrides==="object"?raw.planOverrides:{};out.planExtras=raw.planExtras&&typeof raw.planExtras==="object"?raw.planExtras:{};
-  out.festius=raw.festius||clone(DEFAULT_HOLIDAYS); const defaultColors={mati:"#38bdf8",tarda:"#fb923c",nit:"#7c3aed",cs_dia:"#eab308",cs_nit:"#14b8a6",fd:"#f472b6",fn:"#1e3a8a",festa:"#4ade80"},legacyColors={mati:"#f4d35e",tarda:"#f59e0b",nit:"#60a5fa",cs_dia:"#fff4a8",cs_nit:"#6366f1",fd:"#ffe8b8",fn:"#312e81"}; out.torns.forEach(t=>{if(!t.color||["#facc15","#22c55e","#16a34a","#94a3b8"].includes(t.color)||(legacyColors[t.id]&&String(t.color).toLowerCase()===legacyColors[t.id]))t.color=defaultColors[t.id]||t.color||"#93c5fd"});
+  out.festius=Object.assign({},DEFAULT_HOLIDAYS,raw.festius||{}); const defaultColors={mati:"#38bdf8",tarda:"#fb923c",nit:"#7c3aed",cs_dia:"#eab308",cs_nit:"#14b8a6",fd:"#f472b6",fn:"#1e3a8a",festa:"#4ade80"},legacyColors={mati:"#f4d35e",tarda:"#f59e0b",nit:"#60a5fa",cs_dia:"#fff4a8",cs_nit:"#6366f1",fd:"#ffe8b8",fn:"#312e81"}; out.torns.forEach(t=>{if(!t.color||["#facc15","#22c55e","#16a34a","#94a3b8"].includes(t.color)||(legacyColors[t.id]&&String(t.color).toLowerCase()===legacyColors[t.id]))t.color=defaultColors[t.id]||t.color||"#93c5fd"});
   if(out.titol==="Registre Horari")out.titol="Codex GH"; // canvi de nom de l'app
   out.blausTotals=raw.blausTotals??base.blausTotals;out.gnpTotals=raw.gnpTotals??0;out.gnitTotals=raw.gnitTotals==null||raw.gnitTotals===""?base.gnitTotals:(Number.isFinite(Number(raw.gnitTotals))?Number(raw.gnitTotals):base.gnitTotals);out.acumTotals=raw.acumTotals??0;
   // Torns fixos: horaris marc sempre vigents (conserva el color triat).
@@ -243,7 +255,7 @@ function setActiveYear(y,keepView){
   ensureHistory();normalizePeriods();migrateTrials();const oldP=state.anyInici;let oldClosing=null;try{oldClosing=Number(window.calc().accum)}catch(e){}state.historic[String(state.anyInici)]=snapshot();state.historic[String(oldP)].acumCierre=oldClosing;const d=state.historic[String(y)];
   const configuredGuardTarget=Number.isFinite(Number(state.gnitTotals))?Number(state.gnitTotals):175.5;
   state.anyInici=y;
-  if(d){state.horesAnuals=d.horesAnuals??1580;state.vacancesTotals=d.vacancesTotals??200;state.assumptesTotals=d.assumptesTotals??68;state.blausTotals=d.blausTotals??0;state.gnpTotals=d.gnpTotals??0;state.gnitTotals=d.gnitTotals==null?configuredGuardTarget:(Number.isFinite(Number(d.gnitTotals))?Number(d.gnitTotals):configuredGuardTarget);state.acumTotals=d.acumTotals??0;state.festius=d.festius||clone(DEFAULT_HOLIDAYS);state.registres=d.registres||{}}
+  if(d){state.horesAnuals=d.horesAnuals??1580;state.vacancesTotals=d.vacancesTotals??200;state.assumptesTotals=d.assumptesTotals??68;state.blausTotals=d.blausTotals??0;state.gnpTotals=d.gnpTotals??0;state.gnitTotals=d.gnitTotals==null?configuredGuardTarget:(Number.isFinite(Number(d.gnitTotals))?Number(d.gnitTotals):configuredGuardTarget);state.acumTotals=d.acumTotals??0;state.festius=Object.assign({},DEFAULT_HOLIDAYS,d.festius||{});state.registres=d.registres||{}}
   else {state.horesAnuals=1580;state.vacancesTotals=200;state.assumptesTotals=68;state.blausTotals=0;state.gnpTotals=0;state.gnitTotals=configuredGuardTarget;state.acumTotals=0;state.festius=clone(DEFAULT_HOLIDAYS);state.registres={}}
   refreshCarry(oldP,oldClosing);
   if(!keepView){currentMonth=new Date(y,1,1);weekAnchor=startOfWeek(new Date(y,1,1))}selected.clear();save();renderAll();if(!keepView)toast(`Any ${y} actiu`)
