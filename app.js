@@ -193,13 +193,13 @@ function load(){
     }
   }catch(e){state=defaultState()}
   const now=new Date(); currentMonth=new Date(now.getFullYear(),now.getMonth(),1); weekAnchor=startOfWeek(now);
-  ensureHistory(); renderAll();
+  ensureHistory(); normalizePeriods(); migrateTrials(); try{syncPeriodTo(now);refreshCarry()}catch(e){} renderAll();
   if(recovered)setTimeout(()=>toast("Dades locals recuperades"),300);
 }
-function snapshot(){return {horesAnuals:state.horesAnuals,vacancesTotals:state.vacancesTotals,assumptesTotals:state.assumptesTotals,blausTotals:state.blausTotals,gnpTotals:state.gnpTotals,gnitTotals:state.gnitTotals,acumTotals:state.acumTotals,festius:clone(state.festius),registres:clone(state.registres),judicis:clone(state.judicis)}}
+function snapshot(){return {horesAnuals:state.horesAnuals,vacancesTotals:state.vacancesTotals,assumptesTotals:state.assumptesTotals,blausTotals:state.blausTotals,gnpTotals:state.gnpTotals,gnitTotals:state.gnitTotals,acumTotals:state.acumTotals,festius:clone(state.festius),registres:clone(state.registres),judicis:[]}}
 function ensureHistory(){state.historic=state.historic||{};state.historic[String(state.anyInici)]=state.historic[String(state.anyInici)]||snapshot()}
 function save(){
- ensureHistory();
+ ensureHistory();normalizePeriods();migrateTrials();
  {const {_savedAt,...rest}=state;const content=JSON.stringify(rest);
   if(content===window.__lastContent&&localStorage.getItem(KEY))return;
   window.__lastContent=content;}
@@ -238,43 +238,80 @@ function backupNow(){exportJSON();document.getElementById("backupBanner")?.class
 function saveOnHide(){try{save()}catch(e){}}
 window.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")saveOnHide()});
 window.addEventListener("pagehide",saveOnHide);
-function recordYear(k){const m=String(k||"").match(/^(\d{4})-/)||String(k||"").match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);return m?Number(m[1]&&m[1].length===4?m[1]:m[3]):null}
-function archiveCrossYearRecords(){
- state.historic=state.historic||{};
- const groups={};
- Object.entries(state.registres||{}).forEach(([k,r])=>{const y=recordYear(k);if(y){groups[y]=groups[y]||{};groups[y][k]=r}});
- Object.entries(groups).forEach(([y,records])=>{const old=state.historic[y]||{};state.historic[y]={...old,registres:{...(old.registres||{}),...records}}});
- const trialGroups={};
- (state.judicis||[]).forEach(j=>{const y=recordYear(j.data||j.date||j.dataJudici);if(y){trialGroups[y]=trialGroups[y]||[];trialGroups[y].push(j)}});
- Object.entries(trialGroups).forEach(([y,items])=>{const old=state.historic[y]||{};const merged=[...(old.judicis||[])];items.forEach(j=>{if(!merged.some(x=>JSON.stringify(x)===JSON.stringify(j)))merged.push(j)});state.historic[y]={...old,judicis:merged}});
-}
-function setActiveYear(y){
+function setActiveYear(y,keepView){
   y=Number(y);if(!y||y===state.anyInici)return;
-  // El saldo d'acumulades és l'únic comptador transversal: es calcula abans
-  // de canviar d'any i es conserva com a saldo inicial del nou exercici.
-  const accumulatedCarry=calc().accum;
-  archiveCrossYearRecords();
-  ensureHistory();
-  const current=String(state.anyInici),currentSnapshot=snapshot();
-  currentSnapshot.registres=Object.fromEntries(Object.entries(state.registres||{}).filter(([k])=>recordYear(k)===Number(current)));
-  currentSnapshot.judicis=(state.judicis||[]).filter(j=>recordYear(j.data||j.date||j.dataJudici)===Number(current));
-  state.historic[current]={...(state.historic[current]||{}),...currentSnapshot};
-  const d=state.historic[String(y)];
+  ensureHistory();normalizePeriods();migrateTrials();state.historic[String(state.anyInici)]=snapshot();const d=state.historic[String(y)];
   const configuredGuardTarget=Number.isFinite(Number(state.gnitTotals))?Number(state.gnitTotals):175.5;
   state.anyInici=y;
-  if(d){
-    // En consultar un any ja guardat, recuperar-ne exactament els seus valors.
-    state.horesAnuals=d.horesAnuals??1580;state.vacancesTotals=d.vacancesTotals??200;state.assumptesTotals=d.assumptesTotals??68;state.blausTotals=d.blausTotals??0;state.gnpTotals=d.gnpTotals??0;state.gnitTotals=d.gnitTotals==null?configuredGuardTarget:(Number.isFinite(Number(d.gnitTotals))?Number(d.gnitTotals):configuredGuardTarget);state.acumTotals=d.acumTotals??0;state.festius=d.festius||clone(DEFAULT_HOLIDAYS);state.registres=d.registres||{};state.judicis=d.judicis||[];
-  }else{
-    // Exercici nou: els comptadors anuals comencen nets, però l'històric
-    // queda arxivat i les hores acumulades passen íntegres al nou any.
-    state.horesAnuals=1580;state.vacancesTotals=200;state.assumptesTotals=68;state.blausTotals=0;state.gnpTotals=0;state.gnitTotals=configuredGuardTarget;state.acumTotals=accumulatedCarry;state.festius=clone(DEFAULT_HOLIDAYS);state.registres={};state.judicis=[];
-  }
-  currentMonth=new Date(y,1,1);weekAnchor=startOfWeek(new Date(y,1,1));selected.clear();save();renderAll();toast(`Any ${y} actiu`)
+  if(d){state.horesAnuals=d.horesAnuals??1580;state.vacancesTotals=d.vacancesTotals??200;state.assumptesTotals=d.assumptesTotals??68;state.blausTotals=d.blausTotals??0;state.gnpTotals=d.gnpTotals??0;state.gnitTotals=d.gnitTotals==null?configuredGuardTarget:(Number.isFinite(Number(d.gnitTotals))?Number(d.gnitTotals):configuredGuardTarget);state.acumTotals=d.acumTotals??0;state.festius=d.festius||clone(DEFAULT_HOLIDAYS);state.registres=d.registres||{}}
+  else {state.horesAnuals=1580;state.vacancesTotals=200;state.assumptesTotals=68;state.blausTotals=0;state.gnpTotals=0;state.gnitTotals=configuredGuardTarget;state.acumTotals=0;state.festius=clone(DEFAULT_HOLIDAYS);state.registres={}}
+  refreshCarry();
+  if(!keepView){currentMonth=new Date(y,1,1);weekAnchor=startOfWeek(new Date(y,1,1))}selected.clear();save();renderAll();if(!keepView)toast(`Any ${y} actiu`)
 }
 function years(){return [...new Set([...Object.keys(state.historic).map(Number),state.anyInici,state.anyInici+1])].sort((a,b)=>a-b)}
 function selectYear(v){setActiveYear(v)}
 function changeYear(delta){setActiveYear(state.anyInici+delta)}
+
+/* ===== Períodes (any Feb–Gen) contigus i automàtics =====
+   El període N va de l'1/02/N a l'31/01/N+1. Els registres es guarden al període que els correspon per data,
+   encara que s'hagin enregistrat estant en un altre període, i el període actiu segueix el mes/setmana que es mira. */
+function periodOfKey(k){const y=Number(String(k).slice(0,4)),m=Number(String(k).slice(5,7));if(!y||!m)return state.anyInici;return Math.max(m>=2?y:y-1,firstPeriod())}
+function firstPeriod(){const ks=Object.keys(state.historic||{}).map(Number).filter(Number.isFinite);return Math.min(state.anyInici,...ks)}
+function periodOfDate(d){return periodOfKey(key(d))}
+function blankPeriod(){const g=Number.isFinite(Number(state.gnitTotals))?Number(state.gnitTotals):175.5;return {horesAnuals:1580,vacancesTotals:200,assumptesTotals:68,blausTotals:0,gnpTotals:0,gnitTotals:g,acumTotals:0,festius:clone(DEFAULT_HOLIDAYS),registres:{},judicis:[]}}
+function normalizePeriods(){
+ try{
+  if(!state.historic)state.historic={};
+  const cur=state.anyInici;
+  const place=(src,home,overwrite)=>{
+   Object.keys(src).forEach(k=>{
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(k))return;
+    const p=periodOfKey(k);if(!(p>home))return; /* només es mouen cap endavant */
+    let target;
+    if(p===cur)target=state.registres;
+    else{if(!state.historic[String(p)])state.historic[String(p)]=blankPeriod();const h=state.historic[String(p)];h.registres=h.registres||{};target=h.registres}
+    if(target===src)return;
+    if(target[k]&&!overwrite)return;
+    target[k]=src[k];delete src[k];
+   });
+  };
+  place(state.registres||{},cur,true);
+  Object.entries(state.historic).forEach(([ps,h])=>{if(Number(ps)===cur||!h||!h.registres)return;place(h.registres,Number(ps),false)});
+ }catch(e){console.warn("normalizePeriods",e)}
+}
+/* Els judicis són comuns a tots els períodes (un judici pendent de cobrar no desapareix en canviar d'any). */
+function migrateTrials(){
+ try{
+  if(!Array.isArray(state.judicis))state.judicis=[];
+  const sig=j=>JSON.stringify([j.data,j.hora,j.jutjat,j.sala,j.procediment]),have=new Set(state.judicis.map(sig));
+  Object.entries(state.historic||{}).forEach(([ps,h])=>{
+   if(!h||!Array.isArray(h.judicis)||!h.judicis.length)return;
+   if(Number(ps)!==state.anyInici)h.judicis.forEach(j=>{if(j&&!have.has(sig(j))){state.judicis.push(clone(j));have.add(sig(j))}});
+   h.judicis=[];
+  });
+ }catch(e){console.warn("migrateTrials",e)}
+}
+function getRec(k){const r=state.registres[k];if(r)return r;const p=periodOfKey(k);if(p===state.anyInici)return undefined;const h=state.historic&&state.historic[String(p)];return h&&h.registres?h.registres[k]:undefined}
+function registresWithNext(){const h=state.historic&&state.historic[String(state.anyInici+1)];return Object.assign({},(h&&h.registres)||{},state.registres)}
+function syncPeriodTo(date){const p=periodOfDate(date);if(p&&p!==state.anyInici)setActiveYear(p,true)}
+
+/* Hores acumulades: s'arrosseguen durant tota la carrera. L'inicial d'un període és el saldo final de l'anterior;
+   la resta de marcadors (vacances, assumptes, blaus, GNP, guàrdies, hores) comencen de zero cada 1 de febrer. */
+function closingAccumOf(p,initial){
+ const h=state.historic&&state.historic[String(p)];if(!h)return initial;
+ const sv={r:state.registres,a:state.acumTotals,f:state.festius,y:state.anyInici};
+ try{state.registres=h.registres||{};state.festius=h.festius||sv.f;state.acumTotals=initial;state.anyInici=p;return Number(window.calc().accum)||0}
+ catch(e){return initial}
+ finally{state.registres=sv.r;state.acumTotals=sv.a;state.festius=sv.f;state.anyInici=sv.y}
+}
+function refreshCarry(){
+ try{
+  const f=firstPeriod(),y=state.anyInici;if(y<=f)return;
+  let acc=Number(state.historic[String(f)]&&state.historic[String(f)].acumTotals)||0;
+  for(let p=f;p<y;p++)acc=closingAccumOf(p,acc);
+  state.acumTotals=Number(acc.toFixed(4));
+ }catch(e){console.warn("refreshCarry",e)}
+}
 
 function calc(){
  /* Regles Mossos (1580 h efectives) — ÚNICA implementació:
@@ -346,10 +383,10 @@ function renderHome(){
  document.getElementById("quickStats").innerHTML=qs.map(x=>`<div class="stat ${x[0]} clickable" role="button" tabindex="0" onclick="openDetail('${x[3]}')" onkeydown="if(event.key==='Enter')openDetail('${x[3]}')"><b>${x[1]}</b><span>${x[2]}</span></div>`).join("");
  const today=todayKey();
  const upcomingTrials=state.judicis.map((j,i)=>({...j,i})).filter(j=>j.data&&j.data>=today&&!j.celebrat).sort((a,b)=>(a.data+(a.hora||"")).localeCompare(b.data+(b.hora||""))).slice(0,5);
- const upcomingIcons=[];
- for(let i=0;i<60;i++){const x=new Date();x.setDate(x.getDate()+i);const k=key(x),r2=state.registres[k];if(r2?.noteIcon)upcomingIcons.push({d:x,k,r:r2});}
+ const upcomingIcons=[],allR=registresWithNext();
+ for(let i=0;i<60;i++){const x=new Date();x.setDate(x.getDate()+i);const k=key(x),r2=allR[k];if(r2?.noteIcon)upcomingIcons.push({d:x,k,r:r2});}
  let html=upcomingTrials.map(j=>`<div class="row" onclick="openTrial(${j.i})"><div class="grow"><strong><i class="ic ic-scale"></i> ${escapeHtml(j.jutjat||"Judici")} · ${j.hora||""}${j.observacions?.trim()?' <span title="Aquest judici té observacions" aria-label="Té observacions" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#ef4444;vertical-align:middle;margin-left:5px"></span>':""}</strong><small>${j.data} · ${escapeHtml(j.procediment||"")}</small></div><span class="chip ${j.cobrament?"ok":"warn"}">${j.cobrament?"Cobrat":"Pendent"}</span></div>`).join("");
- html+=upcomingIcons.slice(0,5).map(o=>`<div class="row" onclick="openDay('${o.k}')"><div class="grow"><strong><i class="ic ic-bell"></i> ${DOW[o.d.getDay()]} ${o.d.getDate()} ${MONTHS[o.d.getMonth()]}</strong><small>Dia amb icona / observació</small></div><span class="chip info">${escapeHtml(o.r.noteIcon==="red_plus"?"➕":o.r.noteIcon)}</span></div>`).join("");
+ html+=upcomingIcons.slice(0,5).map(o=>`<div class="row" onclick="openDay('${o.k}')"><div class="grow"><strong><i class="ic ic-bell"></i> ${DOW[o.d.getDay()]} ${o.d.getDate()}/${o.d.getMonth()+1}/${o.d.getFullYear()}</strong><small>Dia amb icona / observació</small></div><span class="chip info">${escapeHtml(o.r.noteIcon==="red_plus"?"➕":o.r.noteIcon)}</span></div>`).join("");
  document.getElementById("upcoming").innerHTML=html||`<div class="empty">No hi ha judicis ni dies amb icones programats.</div>`;
  const pending=state.judicis.map((j,i)=>({...j,i})).filter(j=>(!j.celebrat&&!j.suspes)||j.canviTorn||(j.celebrat&&!j.cobrament));
  const alerts=[];
@@ -379,8 +416,8 @@ function syncViewFromHistory(){
 }
 window.addEventListener("popstate",syncViewFromHistory);
 if(!location.hash)history.replaceState({view:"home"},"","#home");
-function changeMonth(n){const next=new Date(currentMonth.getFullYear(),currentMonth.getMonth()+n,1);if(next.getFullYear()!==state.anyInici){setActiveYear(next.getFullYear());currentMonth=next;renderCalendar();return}currentMonth=next;renderCalendar()}
-function goToday(){const d=new Date();currentMonth=new Date(d.getFullYear(),d.getMonth(),1);renderCalendar()}
+function changeMonth(n){currentMonth=new Date(currentMonth.getFullYear(),currentMonth.getMonth()+n,1);syncPeriodTo(currentMonth);renderCalendar()}
+function goToday(){const d=new Date();currentMonth=new Date(d.getFullYear(),d.getMonth(),1);syncPeriodTo(d);renderCalendar()}
 function syncMultiUi(){
  const a=document.getElementById("multiApply"),b=document.getElementById("weekMultiApply"),c=document.getElementById("calendarMultiToggle"),d=document.getElementById("weekMultiToggle");
  [a,b].forEach(x=>{if(x){x.style.display=multi?"inline-block":"none";x.setAttribute("aria-pressed",multi?"true":"false");x.textContent=multi?"Acabar selecció":"Aplicar"}});
@@ -394,7 +431,7 @@ function renderCalendar(){
  const y=currentMonth.getFullYear(),m=currentMonth.getMonth();document.getElementById("monthTitle").textContent=`${MONTHS[m]} ${y}`;const cal=document.getElementById("calendar");let html=DOW.slice(1).concat(["Dg"]).map((x,i)=>`<div class="dow${i>=5?" weekend":""}">${x}</div>`).join("");
  const first=new Date(y,m,1),offset=(first.getDay()+6)%7,days=new Date(y,m+1,0).getDate();
  for(let i=0;i<offset;i++)html+=`<div></div>`;
- for(let n=1;n<=days;n++){const d=new Date(y,m,n),k=key(d),r=state.registres[k],s=r?.tipus==="treball"?getShift(r.torn):null,jud=state.judicis.filter(j=>j.data===k);let cls="day "+(isWeekend(d)?"weekend "+(!r?"weekend-empty ":""):"")+(holiday(d)?" holiday ":"")+(selected.has(k)?" selected ":"")+(k===todayKey()?" today ":"")+(r?.notes?.trim()?" has-note ":"")+(jud.length?" has-trial ":"");if(r)cls+=r.tipus==="treball"?` ${s?.id==="mati"?"mati":s?.id==="tarda"?"tarda":s?.id==="nit"?"nit":s?.id||"work"}`:` ${r.tipus}`;const label=r?(r.tipus==="treball"?s?.abbr||"Treball":r.tipus==="planificat"?(r.notes||"Planificat"):(TYPE_NAMES[r.tipus]||r.tipus)):"";const hours=r?(r.tipus==="treball"?plainHours(r.hores||0):plainHours(r.horesConcepte||0)):"";const noteIcon=r?.noteIcon||"";const noteHtml=noteIcon==="red_plus"?'<span class="note-icon red-plus" title="Observació">➕</span>':(noteIcon?`<span class="note-icon" title="Observació">${escapeHtml(noteIcon)}</span>`:"");html+=`<button class="${cls}" ${recordStyle(r)} type="button" onclick="event.preventDefault();clickDay('${k}')"><span class="num">${n}</span><span class="kind">${escapeHtml(label)}</span>${jud.length?`<span class="trial-icon" title="${jud.length===1?"Judici":"Judicis"}" onclick="event.stopPropagation();openTrialsForDate('${k}')">⚖️<b>${jud.length>1?jud.length:""}</b></span>`:""}${noteHtml}<span class="hrs">${hours}</span></button>`}
+ for(let n=1;n<=days;n++){const d=new Date(y,m,n),k=key(d),r=getRec(k),s=r?.tipus==="treball"?getShift(r.torn):null,jud=state.judicis.filter(j=>j.data===k);let cls="day "+(isWeekend(d)?"weekend "+(!r?"weekend-empty ":""):"")+(holiday(d)?" holiday ":"")+(selected.has(k)?" selected ":"")+(k===todayKey()?" today ":"")+(r?.notes?.trim()?" has-note ":"")+(jud.length?" has-trial ":"");if(r)cls+=r.tipus==="treball"?` ${s?.id==="mati"?"mati":s?.id==="tarda"?"tarda":s?.id==="nit"?"nit":s?.id||"work"}`:` ${r.tipus}`;const label=r?(r.tipus==="treball"?s?.abbr||"Treball":r.tipus==="planificat"?(r.notes||"Planificat"):(TYPE_NAMES[r.tipus]||r.tipus)):"";const hours=r?(r.tipus==="treball"?plainHours(r.hores||0):plainHours(r.horesConcepte||0)):"";const noteIcon=r?.noteIcon||"";const noteHtml=noteIcon==="red_plus"?'<span class="note-icon red-plus" title="Observació">➕</span>':(noteIcon?`<span class="note-icon" title="Observació">${escapeHtml(noteIcon)}</span>`:"");html+=`<button class="${cls}" ${recordStyle(r)} type="button" onclick="event.preventDefault();clickDay('${k}')"><span class="num">${n}</span><span class="kind">${escapeHtml(label)}</span>${jud.length?`<span class="trial-icon" title="${jud.length===1?"Judici":"Judicis"}" onclick="event.stopPropagation();openTrialsForDate('${k}')">⚖️<b>${jud.length>1?jud.length:""}</b></span>`:""}${noteHtml}<span class="hrs">${hours}</span></button>`}
  cal.innerHTML=html;const monthly=document.getElementById("monthlyList");if(monthly&&monthly.style.display!=="none")renderMonthly();document.getElementById("legend").innerHTML=state.torns.map(t=>`<span class="legend-chip" style="--legend-color:${escapeHtml(t.color||"#93c5fd")}"><i></i>${escapeHtml(t.nom)}</span>`).concat([{name:"Vacances",color:TYPE_COLORS.vacances},{name:"Assumptes personals",color:TYPE_COLORS.assumptes},{name:"Dies Blaus",color:TYPE_COLORS.dies_blaus},{name:"Hores extres",color:TYPE_COLORS.hores_extres},{name:"Baixa",color:TYPE_COLORS.baixa}].map(x=>`<span class="legend-chip" style="--legend-color:${x.color}"><i></i>${x.name}</span>`)).join("");
 }
 function toggleCalendarMode(){
@@ -409,7 +446,7 @@ function renderMonthly(){
  const y=currentMonth.getFullYear(),m=currentMonth.getMonth(),days=new Date(y,m+1,0).getDate(),list=document.getElementById("monthlyList");
  let registered=0,totalHours=0;const rows=[];
  for(let n=1;n<=days;n++){
-  const d=new Date(y,m,n),k=key(d),r=state.registres[k];if(!r)continue;
+  const d=new Date(y,m,n),k=key(d),r=getRec(k);if(!r)continue;
   registered++;const h=r.tipus==="treball"?Number(r.hores)||0:(r.tipus==="planificat"?0:Number(r.horesConcepte)||0);totalHours+=h;
   const shift=r.tipus==="treball"?getShift(r.torn):null,icon=r.noteIcon==="red_plus"?"➕":(r.noteIcon||"");
   const title=r.tipus==="planificat"?(r.notes||"Dia planificat"):(r.tipus==="treball"?(shift?.nom||"Treball"):(TYPE_NAMES[r.tipus]||r.tipus));
@@ -428,18 +465,18 @@ function weeklyCreditedHours(r){
 }
 function renderWeek(){
  const start=weekAnchor;document.getElementById("weekTitle").textContent=`Setmana ${isoWeekNumber(start)} · ${start.getDate()} ${MONTHS[start.getMonth()]} – ${new Date(start.getTime()+6*86400000).getDate()} ${MONTHS[new Date(start.getTime()+6*86400000).getMonth()]}`;
- let total=0;const rows=[];for(let i=0;i<7;i++){const d=new Date(start);d.setDate(start.getDate()+i);const k=key(d),r=state.registres[k],s=r?.tipus==="treball"?getShift(r.torn):null;const h=r?(r.tipus==="treball"?recordHours(r,s):Number(r.horesConcepte)||0):0;total+=r?.tipus==="treball"&&s?.id==="festa"?-h:h;const noteIcon=r?.noteIcon||"";const noteHtml=noteIcon==="red_plus"?'<span class="note-icon red-plus" title="Observació">➕</span>':(noteIcon?`<span class="note-icon" title="Observació">${escapeHtml(noteIcon)}</span>`:"");rows.push(`<div class="week-row ${r?(r.tipus==="treball"?(s?.id||"work"):(r.tipus||"")):""} ${selected.has(k)?"selected":""} ${r?.notes?.trim()?"has-note":""}" ${recordStyle(r)} onclick="event.preventDefault();clickWeekDay('${k}')"><div class="week-date"><b>${d.getDate()}</b><small>${DOW[d.getDay()]}</small></div><div><strong>${escapeHtml(r?(r.tipus==="treball"?s?.nom||"Treball":r.tipus==="planificat"?(r.notes||"Dia planificat"):(TYPE_NAMES[r.tipus]||r.tipus)):"Sense registre")}</strong><small>${r?(r.tipus==="treball"?`${r.entrada||s?.inici||""} → ${r.sortida||s?.fi||""}`:(r.notes||"")):"Toca per registrar"} ${noteHtml}</small></div><div class="week-sum">${r?plainHours(h)+" h":"—"}</div></div>`)}
+ let total=0;const rows=[];for(let i=0;i<7;i++){const d=new Date(start);d.setDate(start.getDate()+i);const k=key(d),r=getRec(k),s=r?.tipus==="treball"?getShift(r.torn):null;const h=r?(r.tipus==="treball"?recordHours(r,s):Number(r.horesConcepte)||0):0;total+=r?.tipus==="treball"&&s?.id==="festa"?-h:h;const noteIcon=r?.noteIcon||"";const noteHtml=noteIcon==="red_plus"?'<span class="note-icon red-plus" title="Observació">➕</span>':(noteIcon?`<span class="note-icon" title="Observació">${escapeHtml(noteIcon)}</span>`:"");rows.push(`<div class="week-row ${r?(r.tipus==="treball"?(s?.id||"work"):(r.tipus||"")):""} ${selected.has(k)?"selected":""} ${r?.notes?.trim()?"has-note":""}" ${recordStyle(r)} onclick="event.preventDefault();clickWeekDay('${k}')"><div class="week-date"><b>${d.getDate()}</b><small>${DOW[d.getDay()]}</small></div><div><strong>${escapeHtml(r?(r.tipus==="treball"?s?.nom||"Treball":r.tipus==="planificat"?(r.notes||"Dia planificat"):(TYPE_NAMES[r.tipus]||r.tipus)):"Sense registre")}</strong><small>${r?(r.tipus==="treball"?`${r.entrada||s?.inici||""} → ${r.sortida||s?.fi||""}`:(r.notes||"")):"Toca per registrar"} ${noteHtml}</small></div><div class="week-sum">${r?plainHours(h)+" h":"—"}</div></div>`)}
  document.getElementById("weekList").innerHTML=rows.join("");
- const weekWorked=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(start.getDate()+i);return weeklyCreditedHours(state.registres[key(d)])}).reduce((a,b)=>a+b,0);
+ const weekWorked=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(start.getDate()+i);return weeklyCreditedHours(getRec(key(d)))}).reduce((a,b)=>a+b,0);
  const remaining=Math.max(0,37.5-weekWorked);
  document.getElementById("weekStats").innerHTML=`<div class="stat blue"><b>${plainHours(weekWorked)} h</b><span>Hores computables aquesta setmana</span></div><div class="stat green"><b>${plainHours(remaining)} h</b><span>Ritme restant (37,5 h)</span></div>`;
 }
 function expectedWeek(){return 37.5}
 
-function changeWeek(days){weekAnchor=new Date(weekAnchor);weekAnchor.setDate(weekAnchor.getDate()+days);renderWeek()}
+function changeWeek(days){weekAnchor=new Date(weekAnchor);weekAnchor.setDate(weekAnchor.getDate()+days);{const mid=new Date(weekAnchor);mid.setDate(mid.getDate()+3);syncPeriodTo(mid)}renderWeek()}
 
 function openDay(k){openDayBase(k);window.HomeActions&&HomeActions.fillSpecial(k)}
-function openDayBase(k){editingDay=k;const d=parseKey(k),r=state.registres[k]||{},s=getShift(r.torn)||state.torns[0];document.getElementById("dayModalTitle").textContent=`${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;document.getElementById("dayType").value=r.tipus==="planificat"?"":(r.tipus||"treball");fillShiftSelects();document.getElementById("dayShift").value=r.torn||s?.id||"";document.getElementById("dayStart").value=r.entrada||s?.inici||"07:00";document.getElementById("dayEnd").value=r.sortida||s?.fi||"14:30";if(document.getElementById("dayEndNext"))document.getElementById("dayEndNext").checked=!!r.sortidaDiaSeguent;document.getElementById("dayHours").value=r.hores??defaultShiftHours(s);document.getElementById("conceptHours").value=r.horesConcepte??7.5;document.getElementById("dayNotes").value=r.notes||"";document.getElementById("dayNoteIcon").value=r.noteIcon||"";updateNoteIconButton();document.getElementById("deleteDayBtn").style.display=r.tipus?"block":"none";updateDayForm();calcHoursFromTimes();openModal("dayModal")}
+function openDayBase(k){editingDay=k;const d=parseKey(k),r=getRec(k)||{},s=getShift(r.torn)||state.torns[0];document.getElementById("dayModalTitle").textContent=`${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;document.getElementById("dayType").value=r.tipus==="planificat"?"":(r.tipus||"treball");fillShiftSelects();document.getElementById("dayShift").value=r.torn||s?.id||"";document.getElementById("dayStart").value=r.entrada||s?.inici||"07:00";document.getElementById("dayEnd").value=r.sortida||s?.fi||"14:30";if(document.getElementById("dayEndNext"))document.getElementById("dayEndNext").checked=!!r.sortidaDiaSeguent;document.getElementById("dayHours").value=r.hores??defaultShiftHours(s);document.getElementById("conceptHours").value=r.horesConcepte??7.5;document.getElementById("dayNotes").value=r.notes||"";document.getElementById("dayNoteIcon").value=r.noteIcon||"";updateNoteIconButton();document.getElementById("deleteDayBtn").style.display=r.tipus?"block":"none";updateDayForm();calcHoursFromTimes();openModal("dayModal")}
 function updateNoteIconButton(){const icon=document.getElementById("dayNoteIcon")?.value||"";const b=document.getElementById("noteIconBtn");if(!b)return;b.innerHTML=icon?'<span class="note-icon-current">'+icon+'</span> Canviar icona':'➕ Tria una icona'}
 function openNoteIconPicker(){updateNoteIconButton();openModal("noteIconPicker")}
 function selectNoteIcon(icon){document.getElementById("dayNoteIcon").value=icon||"";updateNoteIconButton();closeModal("noteIconPicker")}
@@ -469,7 +506,7 @@ function calcHoursFromTimes(){
 }
 function updateDayForm(){const t=document.getElementById("dayType").value,work=t==="treball";document.getElementById("workFields").style.display=work?"block":"none";document.getElementById("conceptFields").style.display=!work&&t?"block":"none";if(work)updateHint()}
 function saveDay(){if(!editingDay)return;const t=document.getElementById("dayType").value,notes=document.getElementById("dayNotes").value.trim(),noteIcon=document.getElementById("dayNoteIcon").value||"";if(!t){if(notes||noteIcon)state.registres[editingDay]={tipus:"planificat",notes,noteIcon,horesConcepte:0};else delete state.registres[editingDay]}else{const r={tipus:t,notes,noteIcon};if(t==="treball"){r.torn=document.getElementById("dayShift").value;r.entrada=document.getElementById("dayStart").value;r.sortida=document.getElementById("dayEnd").value;r.sortidaDiaSeguent=!!document.getElementById("dayEndNext")?.checked;if(timeToMin(r.entrada)===null||timeToMin(r.sortida)===null||((r.entrada===r.sortida)&&!r.sortidaDiaSeguent)){toast("Horari no vàlid: si la sortida és 24 hores o més tard, marca «Sortida l’endemà».");return}r.hores=Number(document.getElementById("dayHours").value)||0;if(window.HomeActions)Object.assign(r,HomeActions.readSpecial())}else r.horesConcepte=Number(document.getElementById("conceptHours").value)||0;state.registres[editingDay]=r}save();closeModal("dayModal");renderAll();toast("Jornada desada ✓","success")}
-async function deleteDay(){if(!editingDay)return;if(!await uiConfirm("Esborrar aquest registre?",{ok:"Esborrar",danger:true}))return;delete state.registres[editingDay];save();closeModal("dayModal");renderAll();toast("Registre esborrat")}
+async function deleteDay(){if(!editingDay)return;if(!await uiConfirm("Esborrar aquest registre?",{ok:"Esborrar",danger:true}))return;delete state.registres[editingDay];{const h=state.historic&&state.historic[String(periodOfKey(editingDay))];if(h&&h.registres)delete h.registres[editingDay]}save();closeModal("dayModal");renderAll();toast("Registre esborrat")}
 function openBulk(){if(!selected.size)return toast("Selecciona almenys un dia");document.getElementById("bulkCount").textContent=`${selected.size} dia(s) seleccionat(s)`;fillShiftSelects();updateBulk();openModal("bulkModal")}
 function updateBulk(){const t=document.getElementById("bulkType").value;document.getElementById("bulkWork").style.display=t==="treball"?"block":"none";document.getElementById("bulkHours").style.display=!["treball","esborrar"].includes(t)?"block":"none"}
 async function applyBulk(){const t=document.getElementById("bulkType").value;if(t==="esborrar"){if(!await uiConfirm(`Esborrar ${selected.size} registres?`,{ok:"Esborrar",danger:true}))return;selected.forEach(k=>delete state.registres[k])}else selected.forEach(k=>{if(t==="treball"){const s=getShift(document.getElementById("bulkShift").value);state.registres[k]={tipus:t,torn:s.id,hores:defaultShiftHours(s),entrada:s.inici,sortida:s.fi,notes:""}}else state.registres[k]={tipus:t,horesConcepte:Number(document.getElementById("bulkHoursInput").value)||0,notes:""}});save();selected.clear();multi=false;closeModal("bulkModal");renderAll();toast("Canvis aplicats")}
